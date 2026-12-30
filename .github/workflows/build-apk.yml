@@ -1,0 +1,32 @@
+name: Compilar APK Central Residencial
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '*.gradle'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Compilar e validar
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Nomear APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk CentralResidencial-v0.1.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CentralResidencial-v0.1.0
+          path: CentralResidencial-v0.1.0.apk
+          if-no-files-found: error
