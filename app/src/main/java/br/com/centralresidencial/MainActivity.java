@@ -1,0 +1,276 @@
+package br.com.centralresidencial;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceError;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+    private static final int BG=Color.rgb(17,23,28), CARD=Color.rgb(26,35,42), BORDER=Color.rgb(43,57,66);
+    private static final int FG=Color.rgb(233,241,244), MUTED=Color.rgb(150,168,179), GREEN=Color.rgb(111,220,157), YELLOW=Color.rgb(237,182,91);
+    private static final String PORTAL="https://www.auxsolcloud.com/#/index";
+    private static final String SPOTIFY="com.spotify.music", SMART="com.lidermg.smart";
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final ExecutorService pool=Executors.newSingleThreadExecutor();
+    private FrameLayout root;
+    private ScrollView dash;
+    private LinearLayout portalPanel;
+    private WebView portal;
+    private boolean portalVisible=false, portalStarted=false, running=false, hasSolar=false, weatherBusy=false, portalError=false;
+    private long lastRead=0;
+    private String lastPortalUpdate="", solarJS="";
+    private TextView clock,date,weather,weatherStatus,power,day,month,total,solarStatus,capacity,track,artist,mediaStatus,play;
+    private ImageView cover;
+    private MediaController media;
+    private SharedPreferences prefs;
+
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);
+        prefs=getSharedPreferences("central",MODE_PRIVATE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
+        try(InputStream input=getAssets().open("read-solar.js")){solarJS=readText(input);}catch(Exception ignored){}
+        buildUi();
+    }
+    private static String readText(InputStream stream) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        byte[] buffer=new byte[4096];int n;
+        while((n=stream.read(buffer))!=-1){out.write(buffer,0,n);}
+        return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+    }
+    private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
+    private GradientDrawable round(int color,int radius,int stroke){
+        GradientDrawable bg=new GradientDrawable();bg.setColor(color);bg.setCornerRadius(dp(radius));
+        if(stroke!=0)bg.setStroke(dp(1),stroke);return bg;
+    }
+    private TextView label(String value,float size,int color,boolean bold){
+        TextView t=new TextView(this);t.setText(value);t.setTextColor(color);t.setTextSize(size);t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setIncludeFontPadding(false); if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); return t;
+    }
+    private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
+    private void add(LinearLayout parent,View v,int height){parent.addView(v,new LinearLayout.LayoutParams(-1,height<0?height:dp(height)));}
+    private void spacer(LinearLayout parent,int h){add(parent,new View(this),h);}
+    private void weighted(LinearLayout row,View view,float weight){row.addView(view,new LinearLayout.LayoutParams(0,-2,weight));}
+    private LinearLayout card(LinearLayout p,int color){LinearLayout l=column();l.setPadding(dp(12),dp(12),dp(12),dp(12));l.setBackground(round(color,14,BORDER));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(8);p.addView(l,params);return l;}
+    private TextView button(String txt,int color,Runnable action){
+        TextView v=label(txt,12,FG,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(40));v.setPadding(dp(8),dp(6),dp(8),dp(6));
+        v.setBackground(round(color,9,0));v.setOnClickListener(w->action.run());v.setFocusable(true);v.setClickable(true);return v;
+    }
+    private void buildUi(){
+        root=new FrameLayout(this);root.setBackgroundColor(BG);setContentView(root);
+        portalPanel=column();portalPanel.setBackgroundColor(BG);root.addView(portalPanel,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout webBar=row();webBar.setPadding(dp(8),dp(4),dp(8),dp(4));
+        weighted(webBar,button("‹ Painel",CARD,()->{readSolar();showDashboard();}),1);
+        weighted(webBar,label("  AUXSOL · Portal oficial",13,FG,true),2);add(portalPanel,webBar,52);
+        portal=new WebView(this); portalPanel.addView(portal,new LinearLayout.LayoutParams(-1,0,1));configurePortal();
+
+        dash=new ScrollView(this);dash.setFillViewport(true);dash.setBackgroundColor(BG);root.addView(dash,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout page=column();page.setPadding(dp(10),dp(9),dp(10),dp(9));dash.addView(page,new ScrollView.LayoutParams(-1,-2));
+        LinearLayout header=row();
+        LinearLayout left=column();clock=label("--:--",28,FG,true);date=label("",10,MUTED,false);add(left,clock,-2);spacer(left,3);add(left,date,-2);weighted(header,left,1.3f);
+        LinearLayout right=column();weather=label("— °C",20,FG,true);weather.setGravity(Gravity.END);weatherStatus=label("Anápolis · aguardando",10,MUTED,false);weatherStatus.setGravity(Gravity.END);add(right,weather,-2);add(right,weatherStatus,-2);weighted(header,right,1);
+        add(page,header,-2);spacer(page,9);
+        LinearLayout sun=card(page,Color.rgb(25,44,36));
+        LinearLayout solarHeader=row();weighted(solarHeader,label("ENERGIA SOLAR",12,GREEN,true),1);
+        solarHeader.addView(button("Conectar",Color.rgb(39,67,53),this::openPortal));add(sun,solarHeader,-2);
+        LinearLayout nums=row();LinearLayout leftSolar=column();add(leftSolar,label("Potência atual",10,MUTED,false),-2);power=label("— kW",25,GREEN,true);add(leftSolar,power,-2);weighted(nums,leftSolar,1);
+        LinearLayout daySolar=column();add(daySolar,label("Hoje",10,MUTED,false),-2);day=label("— kWh",23,FG,true);add(daySolar,day,-2);weighted(nums,daySolar,1);spacer(sun,8);add(sun,nums,-2);spacer(sun,8);
+        LinearLayout sum=row();month=label("Mês: —",11,FG,false);total=label("Total: —",11,FG,false);weighted(sum,month,1);weighted(sum,total,1);add(sun,sum,-2);
+        capacity=label("Inversor nominal: 3 kW",10,MUTED,false);add(sun,capacity,-2);spacer(sun,5);
+        solarStatus=label("Não conectado · abra o portal",10,YELLOW,false);add(sun,solarStatus,-2);
+
+        LinearLayout audio=card(page,CARD);add(audio,label("SPOTIFY",11,GREEN,true),-2);spacer(audio,5);
+        LinearLayout info=row();cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);cover.setBackground(round(Color.rgb(49,69,59),8,0));cover.setContentDescription("Capa do álbum");
+        info.addView(cover,new LinearLayout.LayoutParams(dp(43),dp(43)));
+        LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);track=label("Nenhuma faixa",15,FG,true);track.setSingleLine(true);track.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        artist=label("Abra o Spotify",11,MUTED,false);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        add(labels,track,-2);spacer(labels,3);add(labels,artist,-2);weighted(info,labels,1);add(audio,info,-2);spacer(audio,8);
+        LinearLayout controls=row();weighted(controls,button("⏮",BG,()->transport(0)),1);play=button("▶",Color.rgb(38,88,55),()->transport(1));weighted(controls,play,1);weighted(controls,button("⏭",BG,()->transport(2)),1);
+        add(audio,controls,42);mediaStatus=label("Permissão de mídia pendente",10,MUTED,false);add(audio,mediaStatus,-2);spacer(audio,3);
+        LinearLayout audioButtons=row();weighted(audioButtons,button("Abrir Spotify",BG,()->openApp(SPOTIFY)),1);weighted(audioButtons,button("Permitir mídia",BG,()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))),1);add(audio,audioButtons,-2);
+
+        LinearLayout security=card(page,CARD);
+        LinearLayout securityHeader=row();weighted(securityHeader,label("SEGURANÇA",11,MUTED,true),1);securityHeader.addView(button("Smart Líder",BG,()->openApp(SMART)));add(security,securityHeader,-2);
+        LinearLayout securityControls=row();
+        LinearLayout alarm=column();alarm.setGravity(Gravity.CENTER);SwitchGraphic switchGraphic=new SwitchGraphic();
+        switchGraphic.setContentDescription("Alarme: estado desconhecido, integração pendente");switchGraphic.setOnClickListener(v->pendingSecurity());alarm.addView(switchGraphic,new LinearLayout.LayoutParams(-1,dp(54)));
+        TextView alarmLabel=label("Alarme · não verificado",10,MUTED,false);alarmLabel.setGravity(Gravity.CENTER);add(alarm,alarmLabel,-2);weighted(securityControls,alarm,1.5f);
+        LinearLayout sos=column();sos.setGravity(Gravity.CENTER);TextView sosBtn=button("SOS",Color.rgb(107,35,40),this::pendingSecurity);sosBtn.setTextSize(17);sos.addView(sosBtn,new LinearLayout.LayoutParams(dp(64),dp(48)));
+        TextView sosStatus=label("Sirene · pendente",10,MUTED,false);sosStatus.setGravity(Gravity.CENTER);add(sos,sosStatus,-2);weighted(securityControls,sos,1);add(security,securityControls,-2);
+        spacer(security,4);add(security,label("Comandos diretos bloqueados até validar a central.",10,YELLOW,false),-2);
+        LinearLayout foot=row();weighted(foot,label("CENTRAL RESIDENCIAL  ·  0.1",9,MUTED,true),1);
+        foot.addView(button("Ajustes",CARD,this::settings));add(page,foot,-2);
+    }
+
+    private final class SwitchGraphic extends View{
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        SwitchGraphic(){super(MainActivity.this);setFocusable(true);setClickable(true);}
+        @Override protected void onDraw(Canvas c){super.onDraw(c);float scale=Math.min(getWidth()/170f,getHeight()/66f); c.save();c.translate((getWidth()-170*scale)/2,(getHeight()-66*scale)/2);c.scale(scale,scale);
+            p.setShader(new LinearGradient(0,10,0,56,new int[]{0xff4e5357,0xff989da1},null,Shader.TileMode.CLAMP));c.drawRoundRect(new RectF(3,11,167,55),22,22,p);
+            p.setShader(null);p.setColor(Color.WHITE);p.setTextSize(14);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);c.drawText("—",117,38,p);
+            p.setShader(new LinearGradient(5,0,64,66,new int[]{0xffa1a1a1,0xffeeeeee,0xff969696,0xffe8e8e8},null,Shader.TileMode.CLAMP));c.drawCircle(35,33,29,p);p.setShader(null);p.setColor(0xffdedede);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawCircle(35,33,28,p);p.setStyle(Paint.Style.FILL);c.restore();
+        }
+    }
+    private void pendingSecurity(){
+        new AlertDialog.Builder(this).setTitle("Integração pendente").setMessage("A Central ainda não recebeu confirmação do estado real do alarme ou da sirene. Para sua segurança, o comando direto permanece bloqueado. Use o aplicativo oficial para operar o equipamento.").setPositiveButton("Abrir Smart Líder",(d,w)->openApp(SMART)).setNegativeButton("Cancelar",null).show();
+    }
+    private void settings(){
+        new AlertDialog.Builder(this).setTitle("Configurações").setItems(new String[]{"AUXSOL: conectar / escolher usina","AUXSOL: atualizar agora","AUXSOL: encerrar sessão local","Spotify: permissão de mídia","Brilho da central","Sobre esta versão"},(d,i)->{
+            if(i==0)openPortal();
+            if(i==1){if(portalStarted&&hasSolar){solarStatus.setText("Atualizando portal…");portal.reload();}else openPortal();}
+            if(i==2)new AlertDialog.Builder(this).setTitle("Encerrar sessão AUXSOL neste aplicativo?").setMessage("As credenciais e sessões do navegador externo não serão alteradas.").setPositiveButton("Encerrar",(a,b)->{CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();portal.clearHistory();portal.getSettings().setDomStorageEnabled(false);portal.getSettings().setDomStorageEnabled(true);android.webkit.WebStorage.getInstance().deleteAllData();portal.loadUrl("about:blank");});portalStarted=false;hasSolar=false;lastRead=0;clearSolar();prefs.edit().remove("portalStarted").apply();}).setNegativeButton("Cancelar",null).show();
+            if(i==3)startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            if(i==4)new AlertDialog.Builder(this).setTitle("Brilho (apenas nesta janela)").setItems(new String[]{"Automático","30%","60%","100%"},(a,b)->{float[] vals={-1f,.3f,.6f,1f};prefs.edit().putFloat("brightness",vals[b]).apply();applyBrightness();}).show();
+            if(i==5)new AlertDialog.Builder(this).setTitle("Central Residencial 0.1.0").setMessage("Versão de diagnóstico para Android 9. Câmeras: Hik-Connect em tela dividida. Solar: leitura experimental dos valores visíveis do portal. Segurança: comandos diretos desabilitados. Clima: Open-Meteo.").setPositiveButton("OK",null).show();
+        }).show();
+    }
+    private void applyBrightness(){WindowManager.LayoutParams p=getWindow().getAttributes();p.screenBrightness=prefs.getFloat("brightness",-1);getWindow().setAttributes(p);}
+    private void openApp(String pkg){
+        Intent intent=getPackageManager().getLaunchIntentForPackage(pkg);
+        if(intent==null){Toast.makeText(this,"Instale o aplicativo oficial: "+(pkg.equals(SPOTIFY)?"Spotify":"Smart Líder"),Toast.LENGTH_LONG).show();return;}
+        try{startActivity(intent);}catch(Exception e){Toast.makeText(this,"Não foi possível abrir o aplicativo.",Toast.LENGTH_SHORT).show();}
+    }
+
+    private static boolean portalUrl(String url){
+        try{Uri u=Uri.parse(url);return "https".equalsIgnoreCase(u.getScheme())&&"www.auxsolcloud.com".equalsIgnoreCase(u.getHost());}catch(Exception e){return false;}
+    }
+    private void configurePortal(){
+        portal.getSettings().setJavaScriptEnabled(true);portal.getSettings().setDomStorageEnabled(true);
+        portal.getSettings().setAllowFileAccess(false);portal.getSettings().setAllowContentAccess(false);
+        portal.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);portal.getSettings().setSafeBrowsingEnabled(true);
+        portal.getSettings().setUseWideViewPort(true);portal.getSettings().setLoadWithOverviewMode(true);
+        portal.getSettings().setBuiltInZoomControls(true);portal.getSettings().setDisplayZoomControls(false);
+        CookieManager.getInstance().setAcceptCookie(true);CookieManager.getInstance().setAcceptThirdPartyCookies(portal,false);
+        portal.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest req){
+                if(!req.isForMainFrame())return false;
+                if(portalUrl(req.getUrl().toString()))return false;
+                Toast.makeText(MainActivity.this,"Link externo não aberto dentro da central.",Toast.LENGTH_SHORT).show();return true;
+            }
+            @Override public void onPageStarted(WebView w,String url,Bitmap favicon){portalError=false;}
+            @Override public void onPageFinished(WebView w,String url){if(portalUrl(url)&&!portalError){handler.postDelayed(()->readSolar(),1600);}}
+            @Override public void onReceivedError(WebView w,WebResourceRequest req,WebResourceError err){if(req.isForMainFrame()){portalError=true;solarStatus.setText("Portal indisponível · dados podem estar antigos");solarStatus.setTextColor(YELLOW);}}
+        });
+    }
+    private void openPortal(){
+        portalVisible=true;portalPanel.bringToFront();portalPanel.setVisibility(View.VISIBLE);
+        if(!portalStarted){portalStarted=true;prefs.edit().putBoolean("portalStarted",true).apply();portal.loadUrl(PORTAL);}
+    }
+    private void showDashboard(){portalVisible=false;dash.bringToFront();dash.setVisibility(View.VISIBLE);}
+    private void clearSolar(){power.setText("— kW");day.setText("— kWh");month.setText("Mês: —");total.setText("Total: —");capacity.setText("Inversor nominal: 3 kW");solarStatus.setText("Não conectado · abra o portal");solarStatus.setTextColor(YELLOW);}
+    private void readSolar(){
+        if(!portalStarted||portalError||solarJS.isEmpty())return;
+        String url=portal.getUrl();if(!portalUrl(url==null?"":url))return;
+        if(url.contains("#/login")){hasSolar=false;solarStatus.setText("Sessão necessária · conecte-se no portal");solarStatus.setTextColor(YELLOW);return;}
+        portal.evaluateJavascript(solarJS,value->{
+            try{
+                Object parsed=new JSONTokener(value).nextValue();if(!(parsed instanceof JSONObject)){if(!hasSolar){solarStatus.setText("Abra a usina no portal e volte ao painel");solarStatus.setTextColor(YELLOW);}return;}
+                JSONObject j=(JSONObject)parsed;
+                power.setText(j.getString("power")+" kW");day.setText(j.getString("day")+" kWh");
+                month.setText("Mês: "+j.getString("month")+" kWh");
+                total.setText("Total: "+j.optString("total","—")+" "+j.optString("totalUnit"));
+                if(!j.optString("capacity").isEmpty())capacity.setText("Instalada: "+j.getString("capacity")+" kWp · INV 3 kW");
+                lastPortalUpdate=j.optString("last","");lastRead=System.currentTimeMillis();hasSolar=true;updateSolarStatus();
+            }catch(Exception e){solarStatus.setText("Leitura não confirmada · verifique o portal");solarStatus.setTextColor(YELLOW);}
+        });
+    }
+    private void updateSolarStatus(){
+        if(!hasSolar||lastRead==0||portalError)return;
+        long age=(System.currentTimeMillis()-lastRead)/1000;
+        String at=new SimpleDateFormat("HH:mm:ss",new Locale("pt","BR")).format(new Date(lastRead));
+        if(age>360){solarStatus.setText("Dados antigos · leitura "+at);solarStatus.setTextColor(YELLOW);}
+        else {solarStatus.setText("Leitura "+at+(lastPortalUpdate.isEmpty()?" · idade da fonte não informada":" · fonte: "+lastPortalUpdate));solarStatus.setTextColor(lastPortalUpdate.isEmpty()?MUTED:GREEN);}
+    }
+
+    private void findMedia(){
+        try{
+            MediaSessionManager manager=(MediaSessionManager)getSystemService(MEDIA_SESSION_SERVICE);
+            List<MediaController> controllers=manager.getActiveSessions(new ComponentName(this,MediaListener.class));
+            media=null;for(MediaController c:controllers){if(SPOTIFY.equals(c.getPackageName())){media=c;break;}}
+            if(media==null){track.setText("Spotify");artist.setText("Inicie a reprodução no aplicativo");mediaStatus.setText("Nenhuma sessão ativa");cover.setImageDrawable(null);play.setText("▶");return;}
+            MediaMetadata md=media.getMetadata();if(md!=null){track.setText(md.getString(MediaMetadata.METADATA_KEY_TITLE));artist.setText(md.getString(MediaMetadata.METADATA_KEY_ARTIST));Bitmap b=md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);if(b==null)b=md.getBitmap(MediaMetadata.METADATA_KEY_ART);cover.setImageBitmap(b);}
+            PlaybackState state=media.getPlaybackState();play.setText(state!=null&&state.getState()==PlaybackState.STATE_PLAYING?"Ⅱ":"▶");mediaStatus.setText("Sessão Spotify conectada");
+        }catch(SecurityException e){media=null;mediaStatus.setText("Autorize o acesso às notificações para controlar a mídia");}
+        catch(Exception e){media=null;mediaStatus.setText("Sessão de mídia indisponível");}
+    }
+    private void transport(int action){
+        findMedia();if(media==null){openApp(SPOTIFY);return;}
+        try{MediaController.TransportControls t=media.getTransportControls();if(action==0)t.skipToPrevious();else if(action==2)t.skipToNext();else{PlaybackState s=media.getPlaybackState();if(s!=null&&s.getState()==PlaybackState.STATE_PLAYING)t.pause();else t.play();}}catch(Exception e){Toast.makeText(this,"Comando indisponível",Toast.LENGTH_SHORT).show();}
+    }
+    private void weatherRefresh(){
+        if(weatherBusy)return;weatherBusy=true;
+        pool.execute(()->{
+            HttpURLConnection connection=null;
+            try{
+                URL url=new URL("https://api.open-meteo.com/v1/forecast?latitude=-16.33&longitude=-48.95&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=America%2FSao_Paulo&forecast_days=1");
+                connection=(HttpURLConnection)url.openConnection();connection.setConnectTimeout(10000);connection.setReadTimeout(10000);
+                String data;try(InputStream stream=connection.getInputStream()){data=readText(stream);}
+                JSONObject object=new JSONObject(data),current=object.getJSONObject("current"),daily=object.getJSONObject("daily");
+                long temp=Math.round(current.getDouble("temperature_2m"));int code=current.getInt("weather_code");
+                int rain=daily.getJSONArray("precipitation_probability_max").optInt(0,-1);
+                String desc=code==0?"Céu limpo":code<=3?"Nublado":code<=48?"Neblina":code>=95?"Trovoadas":"Chuva possível";
+                handler.post(()->{if(!isDestroyed()){weather.setText(temp+" °C");weatherStatus.setText("Anápolis · "+desc+(rain>=0?" · "+rain+"% chuva":""));}});
+            }catch(Exception e){handler.post(()->{if(!isDestroyed())weatherStatus.setText("Clima indisponível · tentar novamente");});}
+            finally{if(connection!=null)connection.disconnect();handler.post(()->weatherBusy=false);}
+        });
+    }
+    private final Runnable timeLoop=new Runnable(){public void run(){if(!running)return;Date now=new Date();clock.setText(new SimpleDateFormat("HH:mm",new Locale("pt","BR")).format(now));date.setText(new SimpleDateFormat("EEEE, dd/MM/yyyy",new Locale("pt","BR")).format(now));updateSolarStatus();handler.postDelayed(this,1000);}};
+    private final Runnable mediaLoop=new Runnable(){public void run(){if(!running)return;findMedia();handler.postDelayed(this,2500);}};
+    private final Runnable solarReadLoop=new Runnable(){public void run(){if(!running)return;readSolar();handler.postDelayed(this,15000);}};
+    private final Runnable solarRefreshLoop=new Runnable(){public void run(){if(!running)return;if(portalStarted&&hasSolar&&!portalVisible)portal.reload();handler.postDelayed(this,300000);}};
+    private final Runnable weatherLoop=new Runnable(){public void run(){if(!running)return;weatherRefresh();handler.postDelayed(this,900000);}};
+    @Override protected void onStart(){super.onStart();running=true;applyBrightness();handler.post(timeLoop);handler.post(mediaLoop);handler.post(solarReadLoop);handler.postDelayed(solarRefreshLoop,300000);handler.post(weatherLoop);
+        if(!portalStarted&&prefs.getBoolean("portalStarted",false)){portalStarted=true;portal.loadUrl(PORTAL);}
+    }
+    @Override protected void onStop(){running=false;handler.removeCallbacks(timeLoop);handler.removeCallbacks(mediaLoop);handler.removeCallbacks(solarReadLoop);handler.removeCallbacks(solarRefreshLoop);handler.removeCallbacks(weatherLoop);super.onStop();}
+    @Override public void onBackPressed(){if(portalVisible){readSolar();showDashboard();}else super.onBackPressed();}
+    @Override protected void onDestroy(){running=false;handler.removeCallbacksAndMessages(null);pool.shutdownNow();portal.destroy();super.onDestroy();}
+}
