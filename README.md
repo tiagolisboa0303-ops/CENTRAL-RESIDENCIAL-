@@ -1,5 +1,13 @@
-# Central Residencial — 0.2.1 (teste funcional)
-Android 9+ (API 28). Layout, cores, AUXSOL, Spotify, brilho e uso dividido com Hik-Connect preservados da 0.2.0. A versão 0.2.1 possui identificador Android separado para instalar lado a lado com as outras versões de teste, pois a assinatura debug pode mudar a cada build; será necessário entrar no AUXSOL e autorizar mídia nesta instalação. A Central Fusion não é modificada.
+# Central Residencial Premium — 0.3.0
+Android 9+ (API 28). AUXSOL, Spotify, brilho e uso dividido com Hik-Connect preservados da 0.2.1. A versão 0.3.0 possui identificador Android separado para instalar lado a lado com as outras versões de teste, pois a assinatura debug pode mudar a cada build; será necessário entrar no AUXSOL e autorizar mídia nesta instalação. A Central Fusion não é modificada.
+
+## Interface Premium
+- Fundo arquitetônico original desfocado, comprimido localmente no APK; sem download ou câmera de terceiros.
+- Grafite, bronze e creme. Relógio e temperatura destacados; indicador solar circular relativo à potência nominal do inversor de 3 kW e sem valor quando a leitura é inválida.
+- Em meia tela, módulos empilhados na ordem energia, segurança, Spotify; em tela larga, três módulos lado a lado. A adaptação usa a área disponível sem recriar a WebView ou a sessão Tuya, e permite rolagem em alturas menores.
+- A aplicação Hik-Connect continua independente; o painel não captura nem altera sua interface ou câmeras.
+- Dados, conectividade, controles e validações continuam reais conforme a API; sem valores de demonstração no aplicativo.
+- Teste de métricas adaptativas sem dispositivo; layout e funcionalidade devem ser verificados no tablet antes de aposentar as versões anteriores.
 
 ## Smart Life / Tuya Cloud (uso pessoal)
 Sem Home Assistant e sem servidor intermediário. O proprietário precisa ter projeto Tuya Cloud autorizado, dispositivo associado ao projeto e serviço IoT Core vigente. Use um projeto dedicado somente aos dispositivos necessários, com as menores permissões disponíveis. A aplicação não pede ou incorpora credenciais de terceiros. Não publique, envie por chat ou compartilhe Access Secret; digite-o somente no tablet pessoal protegido. Esta abordagem evita inserir chaves no APK e cifra as credenciais locais com Android Keystore, sem backup. Uma chave de projeto permanece sensível no cliente e não é adequada para distribuição pública; para produção, prefira autenticação via serviço intermediário com segredo mantido no servidor.
@@ -14,4 +22,4 @@ Sem Home Assistant e sem servidor intermediário. O proprietário precisa ter pr
 API oficial (documentação): assinatura https://developer.tuya.com/en/docs/iot/new-singnature?id=Kbw0q34cs2e5g ; região https://developer.tuya.com/en/docs/iot/api-request?id=Ka4a8uuo1j4t4 ; serviços https://developer.tuya.com/en/docs/cloud/device-connection-service?id=Kb0b8geg6o761 .
 
 ## Build
-Branch v0.2.1: JDK 17, SDK 34, Gradle 8.7. Teste de protocolo sem credenciais nem chamadas reais; assinatura APK de debug, API mínima, versão, SHA-256 e análise estática. Nenhum comando real foi executado durante CI. Teste de campo pendente.
+Branch v0.3.0: JDK 17, SDK 34, Gradle 8.7. Teste de protocolo sem credenciais nem chamadas reais; assinatura APK de debug, API mínima, versão, SHA-256 e análise estática. Nenhum comando real foi executado durante CI. Teste de campo pendente.

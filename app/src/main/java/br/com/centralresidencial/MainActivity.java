@@ -11,6 +11,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Path;
+import android.util.TypedValue;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -56,8 +59,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int BG=Color.rgb(17,23,28), CARD=Color.rgb(26,35,42), BORDER=Color.rgb(43,57,66);
-    private static final int FG=Color.rgb(233,241,244), MUTED=Color.rgb(150,168,179), GREEN=Color.rgb(111,220,157), YELLOW=Color.rgb(237,182,91);
+    private static final int BG=0xff171512, CARD=0xe925211c, BORDER=0x997b6952, BRONZE=0xffd4aa73, CONTROL=0xff49382a;
+    private static final int FG=0xfff5e9d8, MUTED=0xffc5b9a8, GREEN=0xff91df9e, YELLOW=0xffffc57d;
     private static final String PORTAL="https://www.auxsolcloud.com/#/index";
     private static final String SPOTIFY="com.spotify.music", SMART="com.tuya.smartlife";
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -74,6 +77,12 @@ public class MainActivity extends Activity {
     private static final int DISARM_REQUEST=7301;
     private FrameLayout root;
     private ScrollView dash;
+    private FrameLayout dashboardLayer;
+    private LinearLayout dashboardPage, cards, solarCard, alarmCard, audioCard, audioBody, audioInfo, audioControls;
+    private View heroSpace;
+    private PowerGauge gauge;
+    private WeatherGraphic weatherGraphic;
+    private int lastWidthMode=-1, lastHeroHeight=-1, lastAudioMode=-1;
     private LinearLayout portalPanel;
     private WebView portal;
     private boolean portalVisible=false, portalStarted=false, running=false, hasSolar=false, weatherBusy=false, portalError=false;
@@ -107,63 +116,168 @@ public class MainActivity extends Activity {
     }
     private TextView label(String value,float size,int color,boolean bold){
         TextView t=new TextView(this);t.setText(value);t.setTextColor(color);t.setTextSize(size);t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setIncludeFontPadding(false); if(bold)t.setTypeface(Typeface.DEFAULT,Typeface.BOLD); return t;
+        t.setIncludeFontPadding(false); if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL)); return t;
     }
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
     private void add(LinearLayout parent,View v,int height){parent.addView(v,new LinearLayout.LayoutParams(-1,height<0?height:dp(height)));}
     private void spacer(LinearLayout parent,int h){add(parent,new View(this),h);}
     private void weighted(LinearLayout row,View view,float weight){row.addView(view,new LinearLayout.LayoutParams(0,-2,weight));}
-    private LinearLayout card(LinearLayout p,int color){LinearLayout l=column();l.setPadding(dp(12),dp(12),dp(12),dp(12));l.setBackground(round(color,14,BORDER));
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(8);p.addView(l,params);return l;}
+    private LinearLayout card(LinearLayout p,int color){
+        LinearLayout l=column();l.setPadding(dp(11),dp(7),dp(11),dp(7));l.setBackground(round(color,14,BORDER));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.bottomMargin=dp(6);p.addView(l,params);return l;
+    }
     private TextView button(String txt,int color,Runnable action){
-        TextView v=label(txt,12,FG,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(40));v.setPadding(dp(8),dp(6),dp(8),dp(6));
-        v.setBackground(round(color,9,0));v.setOnClickListener(w->action.run());v.setFocusable(true);v.setClickable(true);return v;
+        TextView v=label(txt,12,FG,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(42));v.setPadding(dp(6),dp(5),dp(6),dp(5));
+        v.setBackground(round(color,10,0));v.setOnClickListener(w->action.run());v.setFocusable(true);v.setClickable(true);return v;
+    }
+    private TextView compactButton(String text,Runnable action){TextView v=button(text,CONTROL,action);v.setMinHeight(dp(34));return v;}
+    private TextView heading(String text){
+        TextView t=label(text,12,BRONZE,true);t.setLetterSpacing(.06f);return t;
+    }
+    private void autoSize(TextView view,int min,int max){
+        view.setMaxLines(1);view.setAutoSizeTextTypeUniformWithConfiguration(min,max,1,TypedValue.COMPLEX_UNIT_SP);
     }
     private void buildUi(){
         root=new FrameLayout(this);root.setBackgroundColor(BG);setContentView(root);
         portalPanel=column();portalPanel.setBackgroundColor(BG);root.addView(portalPanel,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout webBar=row();webBar.setPadding(dp(8),dp(4),dp(8),dp(4));
-        weighted(webBar,button("‹ Painel",CARD,()->{readSolar();showDashboard();}),1);
+        weighted(webBar,button("‹ Painel",CONTROL,()->{readSolar();showDashboard();}),1);
         weighted(webBar,label("  AUXSOL · Portal oficial",13,FG,true),2);add(portalPanel,webBar,52);
-        portal=new WebView(this); portalPanel.addView(portal,new LinearLayout.LayoutParams(-1,0,1));configurePortal();
+        portal=new WebView(this);portalPanel.addView(portal,new LinearLayout.LayoutParams(-1,0,1));configurePortal();
 
-        dash=new ScrollView(this);dash.setFillViewport(true);dash.setBackgroundColor(BG);root.addView(dash,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout page=column();page.setPadding(dp(10),dp(9),dp(10),dp(9));dash.addView(page,new ScrollView.LayoutParams(-1,-2));
-        LinearLayout header=row();
-        LinearLayout left=column();clock=label("--:--",28,FG,true);date=label("",10,MUTED,false);add(left,clock,-2);spacer(left,3);add(left,date,-2);weighted(header,left,1.3f);
-        LinearLayout right=column();weather=label("— °C",20,FG,true);weather.setGravity(Gravity.END);weatherStatus=label("Anápolis · aguardando",10,MUTED,false);weatherStatus.setGravity(Gravity.END);add(right,weather,-2);add(right,weatherStatus,-2);weighted(header,right,1);
-        add(page,header,-2);spacer(page,9);
-        LinearLayout sun=card(page,Color.rgb(25,44,36));
-        LinearLayout solarHeader=row();weighted(solarHeader,label("ENERGIA SOLAR",12,GREEN,true),1);
-        solarHeader.addView(button("Conectar",Color.rgb(39,67,53),this::openPortal));add(sun,solarHeader,-2);
-        LinearLayout nums=row();LinearLayout leftSolar=column();add(leftSolar,label("Potência atual",10,MUTED,false),-2);power=label("— kW",25,GREEN,true);add(leftSolar,power,-2);weighted(nums,leftSolar,1);
-        LinearLayout daySolar=column();add(daySolar,label("Hoje",10,MUTED,false),-2);day=label("— kWh",23,FG,true);add(daySolar,day,-2);weighted(nums,daySolar,1);spacer(sun,8);add(sun,nums,-2);spacer(sun,8);
-        LinearLayout sum=row();month=label("Mês: —",11,FG,false);total=label("Total: —",11,FG,false);weighted(sum,month,1);weighted(sum,total,1);add(sun,sum,-2);
-        capacity=label("Inversor nominal: 3 kW",10,MUTED,false);add(sun,capacity,-2);spacer(sun,5);
-        solarStatus=label("Não conectado · abra o portal",10,YELLOW,false);add(sun,solarStatus,-2);
+        dashboardLayer=new FrameLayout(this);dashboardLayer.setBackgroundColor(BG);root.addView(dashboardLayer,new FrameLayout.LayoutParams(-1,-1));
+        dashboardLayer.addView(new ResidenceBackdrop(),new FrameLayout.LayoutParams(-1,-1));
+        dash=new ScrollView(this);dash.setFillViewport(true);dash.setClipToPadding(false);dash.setVerticalScrollBarEnabled(false);
+        dashboardLayer.addView(dash,new FrameLayout.LayoutParams(-1,-1));
+        dashboardPage=column();dashboardPage.setPadding(dp(11),dp(12),dp(11),dp(6));dash.addView(dashboardPage,new ScrollView.LayoutParams(-1,-2));
+        TextView name=heading("CENTRAL RESIDENCIAL");name.setTextSize(15);name.setLetterSpacing(.095f);
+        add(dashboardPage,name,-2);spacer(dashboardPage,8);
+        LinearLayout header=row();header.setGravity(Gravity.TOP);
+        LinearLayout left=column();clock=label("--:--",46,FG,true);clock.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));autoSize(clock,23,50);
+        add(left,clock,60);date=label("",11,FG,false);add(left,date,-2);weighted(header,left,1.27f);
+        LinearLayout right=column();right.setGravity(Gravity.END);
+        LinearLayout climateRow=row();climateRow.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        weatherGraphic=new WeatherGraphic();climateRow.addView(weatherGraphic,new LinearLayout.LayoutParams(dp(32),dp(38)));
+        weather=label("— °C",37,FG,true);weather.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);weather.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));autoSize(weather,18,38);
+        weighted(climateRow,weather,1);add(right,climateRow,60);
+        weatherStatus=label("Anápolis · aguardando",11,FG,false);weatherStatus.setGravity(Gravity.END);add(right,weatherStatus,-2);
+        weighted(header,right,1);add(dashboardPage,header,-2);heroSpace=new View(this);add(dashboardPage,heroSpace,24);
 
-        LinearLayout audio=card(page,CARD);add(audio,label("SPOTIFY",11,GREEN,true),-2);spacer(audio,5);
-        LinearLayout info=row();cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);cover.setBackground(round(Color.rgb(49,69,59),8,0));cover.setContentDescription("Capa do álbum");
-        info.addView(cover,new LinearLayout.LayoutParams(dp(43),dp(43)));
-        LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);track=label("Nenhuma faixa",15,FG,true);track.setSingleLine(true);track.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        artist=label("Abra o Spotify",11,MUTED,false);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        add(labels,track,-2);spacer(labels,3);add(labels,artist,-2);weighted(info,labels,1);add(audio,info,-2);spacer(audio,8);
-        LinearLayout controls=row();weighted(controls,button("⏮",BG,()->transport(0)),1);play=button("▶",Color.rgb(38,88,55),()->transport(1));weighted(controls,play,1);weighted(controls,button("⏭",BG,()->transport(2)),1);
-        add(audio,controls,42);mediaStatus=label("Permissão de mídia pendente",10,MUTED,false);add(audio,mediaStatus,-2);spacer(audio,3);
-        LinearLayout audioButtons=row();weighted(audioButtons,button("Abrir Spotify",BG,()->openApp(SPOTIFY)),1);weighted(audioButtons,button("Permitir mídia",BG,()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))),1);add(audio,audioButtons,-2);
+        cards=column();add(dashboardPage,cards,-2);
+        solarCard=card(cards,CARD);
+        LinearLayout solarHeader=row();weighted(solarHeader,heading("ENERGIA SOLAR"),1);
+        solarHeader.addView(compactButton("Conectar",this::openPortal));add(solarCard,solarHeader,-2);
+        LinearLayout solarBody=row();
+        FrameLayout dial=new FrameLayout(this);
+        gauge=new PowerGauge();dial.addView(gauge,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout dialValues=column();dialValues.setGravity(Gravity.CENTER);dialValues.setPadding(dp(9),0,dp(9),0);
+        power=label("— kW",19,FG,true);power.setGravity(Gravity.CENTER);autoSize(power,11,19);add(dialValues,power,28);
+        TextView powerTitle=label("Potência atual",9,MUTED,false);powerTitle.setGravity(Gravity.CENTER);add(dialValues,powerTitle,-2);
+        dial.addView(dialValues,new FrameLayout.LayoutParams(-1,-1));solarBody.addView(dial,new LinearLayout.LayoutParams(dp(91),dp(91)));
+        LinearLayout solarValues=column();solarValues.setPadding(dp(9),0,0,0);
+        add(solarValues,label("Hoje",10,MUTED,false),-2);day=label("— kWh",22,FG,true);autoSize(day,13,23);add(solarValues,day,30);
+        month=label("Mês: —",14,FG,true);add(solarValues,month,-2);weighted(solarBody,solarValues,1);add(solarCard,solarBody,-2);
+        LinearLayout solarDetails=row();total=label("Total: —",10,MUTED,false);capacity=label("Inversor nominal: 3 kW",10,MUTED,false);weighted(solarDetails,total,1);weighted(solarDetails,capacity,1.2f);add(solarCard,solarDetails,-2);
+        spacer(solarCard,5);solarStatus=label("Não conectado · abra o portal",10,YELLOW,false);add(solarCard,solarStatus,-2);
 
-        LinearLayout security=card(page,CARD);
-        LinearLayout securityHeader=row();weighted(securityHeader,label("SEGURANÇA",11,MUTED,true),1);securityHeader.addView(button("Smart Life",BG,()->openApp(SMART)));add(security,securityHeader,-2);
+        alarmCard=card(cards,CARD);
+        LinearLayout securityHeader=row();weighted(securityHeader,heading("SEGURANÇA"),1);securityHeader.addView(compactButton("Smart Life",()->openApp(SMART)));add(alarmCard,securityHeader,-2);
         LinearLayout securityControls=row();
         LinearLayout alarm=column();alarm.setGravity(Gravity.CENTER);switchGraphic=new SwitchGraphic();
-        switchGraphic.setContentDescription("Alarme: estado desconhecido, integração pendente");switchGraphic.setOnClickListener(v->securityClick(false));alarm.addView(switchGraphic,new LinearLayout.LayoutParams(-1,dp(54)));
-        alarmLabel=label("Alarme · não verificado",10,MUTED,false);alarmLabel.setGravity(Gravity.CENTER);add(alarm,alarmLabel,-2);weighted(securityControls,alarm,1.5f);
-        LinearLayout sos=column();sos.setGravity(Gravity.CENTER);sosBtn=button("SOS",Color.rgb(107,35,40),()->securityClick(true));sosBtn.setTextSize(17);sos.addView(sosBtn,new LinearLayout.LayoutParams(dp(64),dp(48)));
-        sosStatus=label("Sirene · pendente",10,MUTED,false);sosStatus.setGravity(Gravity.CENTER);add(sos,sosStatus,-2);weighted(securityControls,sos,1);add(security,securityControls,-2);
-        spacer(security,4);securityStatus=label("Configure a conexão Tuya em Ajustes.",10,YELLOW,false);securityStatus.setOnClickListener(v->{if(securityConfig==null)configureSecurity();else securityRefresh();});add(security,securityStatus,-2);
-        LinearLayout foot=row();weighted(foot,label("CENTRAL RESIDENCIAL  ·  0.2.1",9,MUTED,true),1);
-        foot.addView(button("Ajustes",CARD,this::settings));add(page,foot,-2);
+        switchGraphic.setContentDescription("Alarme: estado desconhecido, integração pendente");switchGraphic.setOnClickListener(v->securityClick(false));alarm.addView(switchGraphic,new LinearLayout.LayoutParams(-1,dp(52)));
+        alarmLabel=label("Alarme · não verificado",11,MUTED,false);alarmLabel.setGravity(Gravity.CENTER);add(alarm,alarmLabel,-2);weighted(securityControls,alarm,1.5f);
+        LinearLayout sos=column();sos.setGravity(Gravity.CENTER);
+        sosBtn=button("SOS",0xff9a322e,()->securityClick(true));sosBtn.setTextSize(17);sos.addView(sosBtn,new LinearLayout.LayoutParams(dp(83),dp(48)));
+        sosStatus=label("Sirene · pendente",10,MUTED,false);sosStatus.setGravity(Gravity.CENTER);add(sos,sosStatus,-2);weighted(securityControls,sos,1);add(alarmCard,securityControls,-2);
+        spacer(alarmCard,4);securityStatus=label("Configure a conexão Tuya em Ajustes.",10,YELLOW,false);securityStatus.setOnClickListener(v->{if(securityConfig==null)configureSecurity();else securityRefresh();});add(alarmCard,securityStatus,-2);
+
+        audioCard=card(cards,CARD);
+        LinearLayout audioHeader=row();weighted(audioHeader,heading("SPOTIFY"),1);audioHeader.addView(compactButton("Abrir",()->openApp(SPOTIFY)));add(audioCard,audioHeader,-2);
+        audioBody=row();audioInfo=row();cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);cover.setBackground(round(0xff574538,7,0));cover.setContentDescription("Capa do álbum");
+        audioInfo.addView(cover,new LinearLayout.LayoutParams(dp(43),dp(43)));
+        LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);
+        track=label("Nenhuma faixa",14,FG,true);track.setSingleLine(true);track.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        artist=label("Abra o Spotify",11,MUTED,false);artist.setSingleLine(true);artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        add(labels,track,-2);spacer(labels,3);add(labels,artist,-2);weighted(audioInfo,labels,1);audioBody.addView(audioInfo,new LinearLayout.LayoutParams(0,-2,1));
+        audioControls=row();TextView prev=button("⏮",BG,()->transport(0));prev.setTextSize(18);prev.setContentDescription("Faixa anterior");weighted(audioControls,prev,1);
+        play=button("▶",CONTROL,()->transport(1));play.setTextSize(22);play.setTextColor(BRONZE);play.setContentDescription("Reproduzir ou pausar");weighted(audioControls,play,1);
+        TextView next=button("⏭",BG,()->transport(2));next.setTextSize(18);next.setContentDescription("Próxima faixa");weighted(audioControls,next,1);audioBody.addView(audioControls,new LinearLayout.LayoutParams(dp(135),dp(44)));add(audioCard,audioBody,-2);
+        mediaStatus=label("Permitir mídia · toque para autorizar",10,MUTED,false);mediaStatus.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));add(audioCard,mediaStatus,-2);
+
+        LinearLayout foot=row();weighted(foot,label("CENTRAL  ·  0.3.0",9,MUTED,true),1);foot.addView(button("⚙  Ajustes",CONTROL,this::settings));add(dashboardPage,foot,-2);
+        dashboardLayer.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->adjustDashboard(r-l,b-t));
+    }
+    private void adjustDashboard(int width,int height){
+        if(width<=0||height<=0)return;
+        float density=getResources().getDisplayMetrics().density;
+        int w=(int)(width/density),h=(int)(height/density);
+        int mode=DashboardMetrics.wide(w)?1:0;
+        if(mode!=lastWidthMode){
+            lastWidthMode=mode;cards.setOrientation(mode==1?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            for(int i=0;i<cards.getChildCount();i++){
+                View card=cards.getChildAt(i);
+                LinearLayout.LayoutParams lp=mode==1?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2);
+                lp.bottomMargin=dp(6);lp.rightMargin=mode==1&&i<cards.getChildCount()-1?dp(8):0;card.setLayoutParams(lp);
+            }
+        }
+        int audioMode=DashboardMetrics.inlineAudio(w)?1:0;
+        if(audioMode!=lastAudioMode){
+            lastAudioMode=audioMode;audioBody.setOrientation(audioMode==1?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
+            audioInfo.setLayoutParams(audioMode==1?new LinearLayout.LayoutParams(0,-2,1):new LinearLayout.LayoutParams(-1,-2));
+            audioControls.setLayoutParams(new LinearLayout.LayoutParams(audioMode==1?dp(135):-1,dp(44)));
+        }
+        int space=DashboardMetrics.heroSpace(w,h);
+        if(space!=lastHeroHeight){lastHeroHeight=space;heroSpace.getLayoutParams().height=dp(space);heroSpace.requestLayout();}
+    }
+    private final class ResidenceBackdrop extends View{
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        private final Bitmap bitmap;
+        ResidenceBackdrop(){super(MainActivity.this);Bitmap image=null;
+            try(InputStream input=getAssets().open("residence_background.jpg")){image=BitmapFactory.decodeStream(input);}catch(Exception ignored){}
+            bitmap=image;setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        @Override protected void onDraw(Canvas c){
+            float w=getWidth(),h=getHeight();c.drawColor(BG);
+            if(bitmap!=null&&w>0&&h>0){
+                float scale=Math.max(w/bitmap.getWidth(),h/bitmap.getHeight());
+                float bw=bitmap.getWidth()*scale,bh=bitmap.getHeight()*scale;
+                float x=(w-bw)/2,y=Math.min(0,(h-bh)*.18f);
+                c.drawBitmap(bitmap,null,new RectF(x,y,x+bw,y+bh),paint);
+                paint.setShader(new LinearGradient(0,0,0,h,new int[]{0x6a100e0b,0x20100e0b,0xb0161310,0xf0171512},new float[]{0,.30f,.68f,1},Shader.TileMode.CLAMP));
+                c.drawRect(0,0,w,h,paint);paint.setShader(null);
+            }
+        }
+    }
+    private final class PowerGauge extends View{
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float fraction=-1;
+        PowerGauge(){super(MainActivity.this);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        void setPower(String value){
+            fraction=DashboardMetrics.powerFraction(value);invalidate();
+        }
+        @Override protected void onDraw(Canvas c){
+            float inset=dp(6);RectF r=new RectF(inset,inset,getWidth()-inset,getHeight()-inset);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(5));p.setStrokeCap(Paint.Cap.ROUND);p.setColor(0xff554536);c.drawArc(r,-90,360,false,p);
+            if(fraction>=0){p.setColor(BRONZE);c.drawArc(r,-90,360*fraction,false,p);}p.setStyle(Paint.Style.FILL);
+        }
+    }
+    private final class WeatherGraphic extends View{
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);private int code=-1;
+        WeatherGraphic(){super(MainActivity.this);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        void setCode(int c){code=c;invalidate();}
+        @Override protected void onDraw(Canvas canvas){
+            if(code<0)return;
+            canvas.save();float scale=Math.min(getWidth()/48f,getHeight()/48f);canvas.translate((getWidth()-48*scale)/2,(getHeight()-48*scale)/2);canvas.scale(scale,scale);
+            p.setColor(BRONZE);p.setStrokeWidth(2.6f);p.setStrokeCap(Paint.Cap.ROUND);p.setStyle(Paint.Style.STROKE);
+            if(code<=2){canvas.drawCircle(24,18,9,p);for(int i=0;i<8;i++){double a=i*Math.PI/4;canvas.drawLine(24+(float)Math.cos(a)*13,18+(float)Math.sin(a)*13,24+(float)Math.cos(a)*17,18+(float)Math.sin(a)*17,p);}}
+            if(code>0){
+                p.setStyle(Paint.Style.FILL);p.setColor(0xff28221b);Path cloud=new Path();cloud.moveTo(9,35);cloud.cubicTo(2,34,3,24,12,24);cloud.cubicTo(14,15,26,15,29,24);cloud.cubicTo(42,20,47,35,37,35);cloud.close();canvas.drawPath(cloud,p);
+                p.setStyle(Paint.Style.STROKE);p.setColor(BRONZE);canvas.drawPath(cloud,p);
+                if(code>=51){canvas.drawLine(16,40,13,45,p);canvas.drawLine(26,40,23,45,p);canvas.drawLine(36,40,33,45,p);}
+            }
+            p.setStyle(Paint.Style.FILL);canvas.restore();
+        }
     }
 
     private final class SwitchGraphic extends View{
@@ -171,9 +285,9 @@ public class MainActivity extends Activity {
         SwitchGraphic(){super(MainActivity.this);setFocusable(true);setClickable(true);}
         @Override protected void onDraw(Canvas c){super.onDraw(c);float scale=Math.min(getWidth()/170f,getHeight()/66f); c.save();c.translate((getWidth()-170*scale)/2,(getHeight()-66*scale)/2);c.scale(scale,scale);
             int state=freshSecurity()?securitySnapshot.alarm():-1;
-            p.setShader(new LinearGradient(0,10,0,56,state==1?new int[]{0xff176838,0xff4a9d64}:new int[]{0xff4e5357,0xff989da1},null,Shader.TileMode.CLAMP));c.drawRoundRect(new RectF(3,11,167,55),22,22,p);
+            p.setShader(new LinearGradient(0,10,0,56,state==1?new int[]{0xff1c542b,0xff329750}:new int[]{0xff302b26,0xff665747},null,Shader.TileMode.CLAMP));c.drawRoundRect(new RectF(3,11,167,55),22,22,p);p.setShader(null);p.setColor(state==1?0xff90e5a0:BRONZE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.4f);c.drawRoundRect(new RectF(3,11,167,55),22,22,p);p.setStyle(Paint.Style.FILL);
             p.setShader(null);p.setColor(Color.WHITE);p.setTextSize(14);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);c.drawText(state==1?"ON":state==0?"OFF":state==2?"PARCIAL":"—",state==1?47:117,38,p);
-            p.setShader(new LinearGradient(5,0,64,66,new int[]{0xffa1a1a1,0xffeeeeee,0xff969696,0xffe8e8e8},null,Shader.TileMode.CLAMP));c.drawCircle(state==1?135:35,33,29,p);p.setShader(null);p.setColor(0xffdedede);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawCircle(state==1?135:35,33,28,p);p.setStyle(Paint.Style.FILL);c.restore();
+            p.setShader(new LinearGradient(5,0,64,66,new int[]{0xff8b5d35,0xffeed0a3,0xff9f6b3a,0xffc69a64},null,Shader.TileMode.CLAMP));c.drawCircle(state==1?135:35,33,29,p);p.setShader(null);p.setColor(0xffe8c89c);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawCircle(state==1?135:35,33,28,p);p.setStyle(Paint.Style.FILL);c.restore();
         }
     }
     private boolean freshSecurity(){return securitySnapshot!=null&&android.os.SystemClock.elapsedRealtime()-securityRead<TUYA_FRESH_MS;}
@@ -285,7 +399,7 @@ public class MainActivity extends Activity {
             if(i==2)new AlertDialog.Builder(this).setTitle("Encerrar sessão AUXSOL neste aplicativo?").setMessage("As credenciais e sessões do navegador externo não serão alteradas.").setPositiveButton("Encerrar",(a,b)->{CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();portal.clearHistory();portal.getSettings().setDomStorageEnabled(false);portal.getSettings().setDomStorageEnabled(true);android.webkit.WebStorage.getInstance().deleteAllData();portal.loadUrl("about:blank");});portalStarted=false;hasSolar=false;lastRead=0;clearSolar();prefs.edit().remove("portalStarted").apply();}).setNegativeButton("Cancelar",null).show();
             if(i==3)startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
             if(i==4)new AlertDialog.Builder(this).setTitle("Brilho (apenas nesta janela)").setItems(new String[]{"Automático","30%","60%","100%"},(a,b)->{float[] vals={-1f,.3f,.6f,1f};prefs.edit().putFloat("brightness",vals[b]).apply();applyBrightness();}).show();
-            if(i==5)new AlertDialog.Builder(this).setTitle("Central Residencial 0.2.1").setMessage("Versão de diagnóstico para Android 9. Câmeras: Hik-Connect em tela dividida. Solar: leitura experimental dos valores visíveis do portal. Segurança: Smart Life via Tuya Cloud, bloqueada até validação. Clima: Open-Meteo.").setPositiveButton("OK",null).show();
+            if(i==5)new AlertDialog.Builder(this).setTitle("Central Residencial 0.3.0").setMessage("Painel Premium · Android 9+. Câmeras: Hik-Connect em tela dividida. Solar: leitura experimental dos valores visíveis do portal. Segurança: Smart Life via Tuya Cloud, bloqueada até validação. Clima: Open-Meteo.").setPositiveButton("OK",null).show();
             if(i==6)configureSecurity();
             if(i==7&&!securityBusy)new AlertDialog.Builder(this).setTitle("Remover autorização local?").setMessage("Nenhum comando será enviado. Se não utilizar mais este projeto, revogue ou renove suas chaves na Tuya.").setPositiveButton("Remover",(a,b)->{bridge.clear();securityConfig=null;securitySnapshot=null;renderSecurity("Configure a conexão autorizada em Ajustes.");}).setNegativeButton("Cancelar",null).show();
             if(i==8){if(securityConfig==null)configureSecurity();else securityRefresh();}
@@ -324,8 +438,8 @@ public class MainActivity extends Activity {
         portalVisible=true;portalPanel.bringToFront();portalPanel.setVisibility(View.VISIBLE);
         if(!portalStarted){portalStarted=true;prefs.edit().putBoolean("portalStarted",true).apply();portal.loadUrl(PORTAL);}
     }
-    private void showDashboard(){CookieManager.getInstance().flush();portalVisible=false;dash.bringToFront();dash.setVisibility(View.VISIBLE);}
-    private void clearSolar(){power.setText("— kW");day.setText("— kWh");month.setText("Mês: —");total.setText("Total: —");capacity.setText("Inversor nominal: 3 kW");solarStatus.setText("Não conectado · abra o portal");solarStatus.setTextColor(YELLOW);}
+    private void showDashboard(){CookieManager.getInstance().flush();portalVisible=false;dashboardLayer.bringToFront();dashboardLayer.setVisibility(View.VISIBLE);}
+    private void clearSolar(){gauge.setPower("");power.setText("— kW");day.setText("— kWh");month.setText("Mês: —");total.setText("Total: —");capacity.setText("Inversor nominal: 3 kW");solarStatus.setText("Não conectado · abra o portal");solarStatus.setTextColor(YELLOW);}
     private void readSolar(){
         if(!portalStarted||portalError||solarJS.isEmpty())return;
         String url=portal.getUrl();if(!portalUrl(url==null?"":url))return;
@@ -334,7 +448,7 @@ public class MainActivity extends Activity {
             try{
                 Object parsed=new JSONTokener(value).nextValue();if(!(parsed instanceof JSONObject)){if(!hasSolar){solarStatus.setText("Abra a usina no portal e volte ao painel");solarStatus.setTextColor(YELLOW);}return;}
                 JSONObject j=(JSONObject)parsed;
-                power.setText(j.getString("power")+" kW");day.setText(j.getString("day")+" kWh");
+                power.setText(j.getString("power")+" kW");gauge.setPower(j.getString("power"));day.setText(j.getString("day")+" kWh");
                 month.setText("Mês: "+j.getString("month")+" kWh");
                 total.setText("Total: "+j.optString("total","—")+" "+j.optString("totalUnit"));
                 if(!j.optString("capacity").isEmpty())capacity.setText("Instalada: "+j.getString("capacity")+" kWp · INV 3 kW");
@@ -377,8 +491,8 @@ public class MainActivity extends Activity {
                 long temp=Math.round(current.getDouble("temperature_2m"));int code=current.getInt("weather_code");
                 int rain=daily.getJSONArray("precipitation_probability_max").optInt(0,-1);
                 String desc=code==0?"Céu limpo":code<=3?"Nublado":code<=48?"Neblina":code>=95?"Trovoadas":"Chuva possível";
-                handler.post(()->{if(!isDestroyed()){weather.setText(temp+" °C");weatherStatus.setText("Anápolis · "+desc+(rain>=0?" · "+rain+"% chuva":""));}});
-            }catch(Exception e){handler.post(()->{if(!isDestroyed())weatherStatus.setText("Clima indisponível · tentar novamente");});}
+                handler.post(()->{if(!isDestroyed()){weather.setText(temp+"°C");weatherGraphic.setCode(code);weatherStatus.setText("Anápolis · "+desc+(rain>=0?" · "+rain+"% chuva":""));}});
+            }catch(Exception e){handler.post(()->{if(!isDestroyed()){weatherStatus.setText("Clima indisponível · tentar novamente");weatherGraphic.setCode(-1);}});}
             finally{if(connection!=null)connection.disconnect();handler.post(()->weatherBusy=false);}
         });
     }

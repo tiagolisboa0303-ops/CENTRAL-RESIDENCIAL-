@@ -1,7 +1,7 @@
 name: Compilar APK Central Residencial
 on:
   push:
-    branches: [v0.2.1]
+    branches: [v0.3.0]
     paths:
       - 'app/**'
       - 'tests/**'
@@ -33,6 +33,12 @@ jobs:
           mkdir -p /tmp/tuya-test
           javac -d /tmp/tuya-test app/src/main/java/br/com/centralresidencial/TuyaProtocol.java tests/TuyaProtocolTest.java
           java -cp /tmp/tuya-test br.com.centralresidencial.TuyaProtocolTest
+      - name: Testar métricas do painel Premium
+        run: |
+          mkdir -p /tmp/dashboard-test
+          javac -d /tmp/dashboard-test app/src/main/java/br/com/centralresidencial/DashboardMetrics.java tests/DashboardMetricsTest.java
+          java -cp /tmp/dashboard-test br.com.centralresidencial.DashboardMetricsTest
+          test -s app/src/main/assets/residence_background.jpg
       - name: Preparar SDK Android
         shell: bash
         run: |
@@ -61,13 +67,13 @@ jobs:
           aapt dump badging "$APK" > apk-info.txt
           grep -F "sdkVersion:'28'" apk-info.txt
           head -n 15 apk-info.txt
-          cp "$APK" CentralResidencial-v0.2.1.apk
-          grep -F "versionName='0.2.1'" apk-info.txt
-          sha256sum CentralResidencial-v0.2.1.apk
+          cp "$APK" CentralResidencial-v0.3.0.apk
+          grep -F "versionName='0.3.0'" apk-info.txt
+          sha256sum CentralResidencial-v0.3.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CentralResidencial-v0.2.1
-          path: CentralResidencial-v0.2.1.apk
+          name: CentralResidencial-v0.3.0
+          path: CentralResidencial-v0.3.0.apk
           if-no-files-found: error
       - name: Análise estática adicional
         run: gradle --no-daemon :app:lintDebug
