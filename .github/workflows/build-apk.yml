@@ -1,9 +1,10 @@
 name: Compilar APK Central Residencial
 on:
   push:
-    branches: [v0.2.0]
+    branches: [v0.2.1]
     paths:
       - 'app/**'
+      - 'tests/**'
       - '*.gradle'
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
@@ -27,6 +28,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Testar assinatura e separação dos canais Tuya
+        run: |
+          mkdir -p /tmp/tuya-test
+          javac -d /tmp/tuya-test app/src/main/java/br/com/centralresidencial/TuyaProtocol.java tests/TuyaProtocolTest.java
+          java -cp /tmp/tuya-test br.com.centralresidencial.TuyaProtocolTest
       - name: Preparar SDK Android
         shell: bash
         run: |
@@ -55,13 +61,13 @@ jobs:
           aapt dump badging "$APK" > apk-info.txt
           grep -F "sdkVersion:'28'" apk-info.txt
           head -n 15 apk-info.txt
-          cp "$APK" CentralResidencial-v0.2.0.apk
-          grep -F "versionName='0.2.0'" apk-info.txt
-          sha256sum CentralResidencial-v0.2.0.apk
+          cp "$APK" CentralResidencial-v0.2.1.apk
+          grep -F "versionName='0.2.1'" apk-info.txt
+          sha256sum CentralResidencial-v0.2.1.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CentralResidencial-v0.2.0
-          path: CentralResidencial-v0.2.0.apk
+          name: CentralResidencial-v0.2.1
+          path: CentralResidencial-v0.2.1.apk
           if-no-files-found: error
       - name: Análise estática adicional
         run: gradle --no-daemon :app:lintDebug
