@@ -1,7 +1,7 @@
 name: Compilar APK Central Residencial
 on:
   push:
-    branches: [main]
+    branches: [v0.2.0]
     paths:
       - 'app/**'
       - '*.gradle'
@@ -55,12 +55,13 @@ jobs:
           aapt dump badging "$APK" > apk-info.txt
           grep -F "sdkVersion:'28'" apk-info.txt
           head -n 15 apk-info.txt
-          cp "$APK" CentralResidencial-v0.1.0.apk
-          sha256sum CentralResidencial-v0.1.0.apk
+          cp "$APK" CentralResidencial-v0.2.0.apk
+          grep -F "versionName='0.2.0'" apk-info.txt
+          sha256sum CentralResidencial-v0.2.0.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: CentralResidencial-v0.1.0
-          path: CentralResidencial-v0.1.0.apk
+          name: CentralResidencial-v0.2.0
+          path: CentralResidencial-v0.2.0.apk
           if-no-files-found: error
       - name: Análise estática adicional
         run: gradle --no-daemon :app:lintDebug

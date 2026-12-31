@@ -1,6 +1,10 @@
 package br.com.centralresidencial;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.widget.EditText;
+import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -55,9 +59,18 @@ public class MainActivity extends Activity {
     private static final int BG=Color.rgb(17,23,28), CARD=Color.rgb(26,35,42), BORDER=Color.rgb(43,57,66);
     private static final int FG=Color.rgb(233,241,244), MUTED=Color.rgb(150,168,179), GREEN=Color.rgb(111,220,157), YELLOW=Color.rgb(237,182,91);
     private static final String PORTAL="https://www.auxsolcloud.com/#/index";
-    private static final String SPOTIFY="com.spotify.music", SMART="com.lidermg.smart";
+    private static final String SPOTIFY="com.spotify.music", SMART="com.tuya.smartlife";
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService pool=Executors.newSingleThreadExecutor();
+    private final ExecutorService securityPool=Executors.newSingleThreadExecutor();
+    private SecurityBridge bridge;
+    private SecurityBridge.Config securityConfig;
+    private SecurityBridge.Snapshot securitySnapshot;
+    private long securityRead=0;
+    private boolean securityBusy=false, disarmAuthPending=false;
+    private SwitchGraphic switchGraphic;
+    private TextView alarmLabel,sosBtn,sosStatus,securityStatus;
+    private static final int DISARM_REQUEST=7301;
     private FrameLayout root;
     private ScrollView dash;
     private LinearLayout portalPanel;
@@ -73,6 +86,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         prefs=getSharedPreferences("central",MODE_PRIVATE);
+        bridge=new SecurityBridge(this);
+        try{securityConfig=bridge.load();}catch(Exception ignored){securityConfig=null;}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
         try(InputStream input=getAssets().open("read-solar.js")){solarJS=readText(input);}catch(Exception ignored){}
@@ -138,15 +153,15 @@ public class MainActivity extends Activity {
         LinearLayout audioButtons=row();weighted(audioButtons,button("Abrir Spotify",BG,()->openApp(SPOTIFY)),1);weighted(audioButtons,button("Permitir mídia",BG,()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))),1);add(audio,audioButtons,-2);
 
         LinearLayout security=card(page,CARD);
-        LinearLayout securityHeader=row();weighted(securityHeader,label("SEGURANÇA",11,MUTED,true),1);securityHeader.addView(button("Smart Líder",BG,()->openApp(SMART)));add(security,securityHeader,-2);
+        LinearLayout securityHeader=row();weighted(securityHeader,label("SEGURANÇA",11,MUTED,true),1);securityHeader.addView(button("Smart Life",BG,()->openApp(SMART)));add(security,securityHeader,-2);
         LinearLayout securityControls=row();
-        LinearLayout alarm=column();alarm.setGravity(Gravity.CENTER);SwitchGraphic switchGraphic=new SwitchGraphic();
-        switchGraphic.setContentDescription("Alarme: estado desconhecido, integração pendente");switchGraphic.setOnClickListener(v->pendingSecurity());alarm.addView(switchGraphic,new LinearLayout.LayoutParams(-1,dp(54)));
-        TextView alarmLabel=label("Alarme · não verificado",10,MUTED,false);alarmLabel.setGravity(Gravity.CENTER);add(alarm,alarmLabel,-2);weighted(securityControls,alarm,1.5f);
-        LinearLayout sos=column();sos.setGravity(Gravity.CENTER);TextView sosBtn=button("SOS",Color.rgb(107,35,40),this::pendingSecurity);sosBtn.setTextSize(17);sos.addView(sosBtn,new LinearLayout.LayoutParams(dp(64),dp(48)));
-        TextView sosStatus=label("Sirene · pendente",10,MUTED,false);sosStatus.setGravity(Gravity.CENTER);add(sos,sosStatus,-2);weighted(securityControls,sos,1);add(security,securityControls,-2);
-        spacer(security,4);add(security,label("Comandos diretos bloqueados até validar a central.",10,YELLOW,false),-2);
-        LinearLayout foot=row();weighted(foot,label("CENTRAL RESIDENCIAL  ·  0.1",9,MUTED,true),1);
+        LinearLayout alarm=column();alarm.setGravity(Gravity.CENTER);switchGraphic=new SwitchGraphic();
+        switchGraphic.setContentDescription("Alarme: estado desconhecido, integração pendente");switchGraphic.setOnClickListener(v->securityClick(false));alarm.addView(switchGraphic,new LinearLayout.LayoutParams(-1,dp(54)));
+        alarmLabel=label("Alarme · não verificado",10,MUTED,false);alarmLabel.setGravity(Gravity.CENTER);add(alarm,alarmLabel,-2);weighted(securityControls,alarm,1.5f);
+        LinearLayout sos=column();sos.setGravity(Gravity.CENTER);sosBtn=button("SOS",Color.rgb(107,35,40),()->securityClick(true));sosBtn.setTextSize(17);sos.addView(sosBtn,new LinearLayout.LayoutParams(dp(64),dp(48)));
+        sosStatus=label("Sirene · pendente",10,MUTED,false);sosStatus.setGravity(Gravity.CENTER);add(sos,sosStatus,-2);weighted(securityControls,sos,1);add(security,securityControls,-2);
+        spacer(security,4);securityStatus=label("Configure a conexão autorizada em Ajustes.",10,YELLOW,false);add(security,securityStatus,-2);
+        LinearLayout foot=row();weighted(foot,label("CENTRAL RESIDENCIAL  ·  0.2",9,MUTED,true),1);
         foot.addView(button("Ajustes",CARD,this::settings));add(page,foot,-2);
     }
 
@@ -154,28 +169,124 @@ public class MainActivity extends Activity {
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         SwitchGraphic(){super(MainActivity.this);setFocusable(true);setClickable(true);}
         @Override protected void onDraw(Canvas c){super.onDraw(c);float scale=Math.min(getWidth()/170f,getHeight()/66f); c.save();c.translate((getWidth()-170*scale)/2,(getHeight()-66*scale)/2);c.scale(scale,scale);
-            p.setShader(new LinearGradient(0,10,0,56,new int[]{0xff4e5357,0xff989da1},null,Shader.TileMode.CLAMP));c.drawRoundRect(new RectF(3,11,167,55),22,22,p);
-            p.setShader(null);p.setColor(Color.WHITE);p.setTextSize(14);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);c.drawText("—",117,38,p);
-            p.setShader(new LinearGradient(5,0,64,66,new int[]{0xffa1a1a1,0xffeeeeee,0xff969696,0xffe8e8e8},null,Shader.TileMode.CLAMP));c.drawCircle(35,33,29,p);p.setShader(null);p.setColor(0xffdedede);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawCircle(35,33,28,p);p.setStyle(Paint.Style.FILL);c.restore();
+            int state=freshSecurity()?securitySnapshot.alarm():-1;
+            p.setShader(new LinearGradient(0,10,0,56,state==1?new int[]{0xff176838,0xff4a9d64}:new int[]{0xff4e5357,0xff989da1},null,Shader.TileMode.CLAMP));c.drawRoundRect(new RectF(3,11,167,55),22,22,p);
+            p.setShader(null);p.setColor(Color.WHITE);p.setTextSize(14);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextAlign(Paint.Align.CENTER);c.drawText(state==1?"ON":state==0?"OFF":state==2?"PARCIAL":"—",state==1?47:117,38,p);
+            p.setShader(new LinearGradient(5,0,64,66,new int[]{0xffa1a1a1,0xffeeeeee,0xff969696,0xffe8e8e8},null,Shader.TileMode.CLAMP));c.drawCircle(state==1?135:35,33,29,p);p.setShader(null);p.setColor(0xffdedede);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1);c.drawCircle(state==1?135:35,33,28,p);p.setStyle(Paint.Style.FILL);c.restore();
         }
     }
-    private void pendingSecurity(){
-        new AlertDialog.Builder(this).setTitle("Integração pendente").setMessage("A Central ainda não recebeu confirmação do estado real do alarme ou da sirene. Para sua segurança, o comando direto permanece bloqueado. Use o aplicativo oficial para operar o equipamento.").setPositiveButton("Abrir Smart Líder",(d,w)->openApp(SMART)).setNegativeButton("Cancelar",null).show();
+    private boolean freshSecurity(){return securitySnapshot!=null&&android.os.SystemClock.elapsedRealtime()-securityRead<45000;}
+    private void renderSecurity(String note){
+        boolean valid=freshSecurity();int state=valid?securitySnapshot.alarm():-1;
+        alarmLabel.setText(state==1?"Alarme · armado":state==0?"Alarme · desarmado":state==2?"Alarme · parcial":"Alarme · não verificado");
+        alarmLabel.setTextColor(state==1?GREEN:state==2?YELLOW:MUTED);
+        boolean siren=valid&&securitySnapshot.on[5];
+        sosBtn.setText(siren?"PARAR":"SOS");sosStatus.setText(valid?(siren?"Sirene · ligada":"Sirene · desligada"):"Sirene · não verificada");
+        switchGraphic.setContentDescription(alarmLabel.getText());switchGraphic.invalidate();
+        securityStatus.setText(note);securityStatus.setTextColor(valid?MUTED:YELLOW);
+    }
+    private void securityRefresh(){
+        if(securityConfig==null||securityBusy||disarmAuthPending)return;
+        SecurityBridge.Config config=securityConfig;securityBusy=true;
+        securityPool.execute(()->{
+            SecurityBridge.Snapshot result=null;try{result=SecurityBridge.read(config);}catch(Exception ignored){}
+            final SecurityBridge.Snapshot snapshot=result;
+            handler.post(()->{if(isDestroyed())return;securityBusy=false;if(securityConfig!=config)return;
+                securitySnapshot=snapshot;securityRead=android.os.SystemClock.elapsedRealtime();
+                renderSecurity(snapshot==null?"Conexão indisponível · comandos bloqueados":"Estados consultados no Home Assistant");
+            });
+        });
+    }
+    private void securityClick(boolean siren){
+        if(securityBusy){Toast.makeText(this,"Aguarde a verificação.",Toast.LENGTH_SHORT).show();return;}
+        if(!freshSecurity()||securityConfig==null){
+            new AlertDialog.Builder(this).setTitle("Estado não verificado").setMessage("Comandos bloqueados. Configure e valide a conexão em Ajustes ou use o Smart Life.")
+                .setPositiveButton("Smart Life",(d,w)->openApp(SMART)).setNeutralButton("Configurar",(d,w)->configureSecurity()).setNegativeButton("Cancelar",null).show();return;
+        }
+        if(!siren&&securitySnapshot.alarm()==2){
+            new AlertDialog.Builder(this).setTitle("Alarme parcialmente armado").setItems(new String[]{"Armar cinco setores","Desarmar cinco setores"},(d,i)->confirmSecurity(false,i==0)).show();return;
+        }
+        confirmSecurity(siren,siren?!securitySnapshot.on[5]:securitySnapshot.alarm()!=1);
+    }
+    private void confirmSecurity(boolean siren,boolean desired){
+        String action=siren?(desired?"Acionar sirene SOS":"Desligar sirene"):(desired?"Armar cinco setores":"Desarmar cinco setores");
+        new AlertDialog.Builder(this).setTitle(action).setMessage(siren?"Somente o canal independente da sirene será comandado.":"Somente os cinco setores validados serão comandados; a sirene não será alterada.")
+            .setPositiveButton("Confirmar",(d,w)->{
+                if(!siren&&!desired){
+                    KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+                    Intent auth=km.createConfirmDeviceCredentialIntent("Desarmar alarme","Confirme o bloqueio de tela do tablet.");
+                    if(auth==null){Toast.makeText(this,"Configure um bloqueio de tela ou use Smart Life.",Toast.LENGTH_LONG).show();return;}
+                    disarmAuthPending=true;startActivityForResult(auth,DISARM_REQUEST);
+                }else sendSecurity(siren,desired);
+            }).setNegativeButton("Cancelar",null).show();
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==DISARM_REQUEST){disarmAuthPending=false;if(result==RESULT_OK)sendSecurity(false,false);}
+    }
+    private void sendSecurity(boolean siren,boolean desired){
+        if(securityBusy||securityConfig==null||!freshSecurity()){Toast.makeText(this,"Estado não verificado. Nenhum comando enviado.",Toast.LENGTH_LONG).show();return;}
+        SecurityBridge.Config config=securityConfig;securityBusy=true;securitySnapshot=null;renderSecurity("Aguardando confirmação do equipamento…");
+        securityPool.execute(()->{
+            SecurityBridge.Snapshot result=null;try{result=SecurityBridge.command(config,siren,desired);}catch(Exception ignored){}
+            final SecurityBridge.Snapshot snapshot=result;
+            handler.post(()->{if(isDestroyed())return;securityBusy=false;if(securityConfig!=config)return;
+                securitySnapshot=snapshot;securityRead=android.os.SystemClock.elapsedRealtime();
+                renderSecurity(snapshot!=null&&snapshot.matches(siren,desired)?"Estado solicitado confirmado pela integração":"Resultado não confirmado · confira no Smart Life");
+            });
+        });
+    }
+    private void configureSecurity(){
+        if(securityBusy){Toast.makeText(this,"Aguarde a consulta.",Toast.LENGTH_SHORT).show();return;}
+        ScrollView scroll=new ScrollView(this);LinearLayout form=column();form.setPadding(dp(14),dp(8),dp(14),dp(8));scroll.addView(form);
+        add(form,label("Conecte o Smart Life à integração Tuya do Home Assistant. Informe a origem HTTPS, um token de usuário e seis entidades switch distintas.",12,FG,false),-2);
+        EditText server=new EditText(this);server.setHint("https://seu-servidor");server.setSingleLine();
+        server.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);add(form,server,-2);
+        EditText token=new EditText(this);token.setHint("Token de acesso (local)");token.setSingleLine();token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setTransformationMethod(PasswordTransformationMethod.getInstance());add(form,token,-2);
+        EditText[] entities=new EditText[6];for(int i=0;i<6;i++){
+            entities[i]=new EditText(this);entities[i].setSingleLine();entities[i].setHint(i==5?"switch. (sirene independente)":"switch. (setor "+(i+1)+")");add(form,entities[i],-2);
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Smart Life / Tuya").setView(scroll).setPositiveButton("Validar leitura",null).setNegativeButton("Cancelar",null).create();
+        dialog.show();dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                String[] ids=new String[6];for(int i=0;i<6;i++)ids[i]=entities[i].getText().toString();
+                SecurityBridge.Config candidate=new SecurityBridge.Config(server.getText().toString(),token.getText().toString(),ids);
+                dialog.dismiss();securityBusy=true;securitySnapshot=null;renderSecurity("Validando somente leitura…");
+                securityPool.execute(()->{
+                    SecurityBridge.Snapshot result=null;try{result=SecurityBridge.read(candidate);}catch(Exception ignored){}
+                    final SecurityBridge.Snapshot snap=result;
+                    handler.post(()->{if(isDestroyed())return;securityBusy=false;
+                        if(snap==null){renderSecurity("Validação falhou · verifique a conexão");return;}
+                        securityBusy=true;
+                        StringBuilder report=new StringBuilder("Compare cada canal com o Smart Life antes de autorizar. Nenhum comando foi enviado.\n\n");
+                        for(int i=0;i<6;i++)report.append(i==5?"SIRENE":("SETOR "+(i+1))).append(": ").append(snap.names[i]).append(" (").append(snap.on[i]?"ON":"OFF").append(")\n");
+                        report.append("\nConfirme que os setores 1–5 são os mesmos de Ligar todos e o sexto é somente a sirene.");
+                        new AlertDialog.Builder(this).setTitle("Conferir mapeamento").setMessage(report.toString()).setPositiveButton("Confirmo os seis canais",(d,w)->{
+                            securityBusy=false;try{bridge.save(candidate);securityConfig=candidate;securitySnapshot=null;securityRefresh();}
+                            catch(Exception e){renderSecurity("Não foi possível guardar a autorização local.");}
+                        }).setNegativeButton("Cancelar",(d,w)->securityBusy=false).setOnCancelListener(d->securityBusy=false).show();
+                    });
+                });
+            }catch(Exception e){Toast.makeText(this,"Confira HTTPS, token e seis entidades switch distintas.",Toast.LENGTH_LONG).show();}
+        });
     }
     private void settings(){
-        new AlertDialog.Builder(this).setTitle("Configurações").setItems(new String[]{"AUXSOL: conectar / escolher usina","AUXSOL: atualizar agora","AUXSOL: encerrar sessão local","Spotify: permissão de mídia","Brilho da central","Sobre esta versão"},(d,i)->{
+        new AlertDialog.Builder(this).setTitle("Configurações").setItems(new String[]{"AUXSOL: conectar / escolher usina","AUXSOL: atualizar agora","AUXSOL: encerrar sessão local","Spotify: permissão de mídia","Brilho da central","Sobre esta versão","Smart Life: configurar / validar","Smart Life: remover autorização local"},(d,i)->{
             if(i==0)openPortal();
             if(i==1){if(portalStarted&&hasSolar){solarStatus.setText("Atualizando portal…");portal.reload();}else openPortal();}
             if(i==2)new AlertDialog.Builder(this).setTitle("Encerrar sessão AUXSOL neste aplicativo?").setMessage("As credenciais e sessões do navegador externo não serão alteradas.").setPositiveButton("Encerrar",(a,b)->{CookieManager.getInstance().removeAllCookies(ok->{CookieManager.getInstance().flush();portal.clearHistory();portal.getSettings().setDomStorageEnabled(false);portal.getSettings().setDomStorageEnabled(true);android.webkit.WebStorage.getInstance().deleteAllData();portal.loadUrl("about:blank");});portalStarted=false;hasSolar=false;lastRead=0;clearSolar();prefs.edit().remove("portalStarted").apply();}).setNegativeButton("Cancelar",null).show();
             if(i==3)startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
             if(i==4)new AlertDialog.Builder(this).setTitle("Brilho (apenas nesta janela)").setItems(new String[]{"Automático","30%","60%","100%"},(a,b)->{float[] vals={-1f,.3f,.6f,1f};prefs.edit().putFloat("brightness",vals[b]).apply();applyBrightness();}).show();
-            if(i==5)new AlertDialog.Builder(this).setTitle("Central Residencial 0.1.0").setMessage("Versão de diagnóstico para Android 9. Câmeras: Hik-Connect em tela dividida. Solar: leitura experimental dos valores visíveis do portal. Segurança: comandos diretos desabilitados. Clima: Open-Meteo.").setPositiveButton("OK",null).show();
+            if(i==5)new AlertDialog.Builder(this).setTitle("Central Residencial 0.2.0").setMessage("Versão de diagnóstico para Android 9. Câmeras: Hik-Connect em tela dividida. Solar: leitura experimental dos valores visíveis do portal. Segurança: Smart Life via Home Assistant, bloqueada até validação. Clima: Open-Meteo.").setPositiveButton("OK",null).show();
+            if(i==6)configureSecurity();
+            if(i==7&&!securityBusy)new AlertDialog.Builder(this).setTitle("Remover autorização local?").setMessage("Nenhum comando será enviado. Revogue também o token no Home Assistant se não precisar mais dele.").setPositiveButton("Remover",(a,b)->{bridge.clear();securityConfig=null;securitySnapshot=null;renderSecurity("Configure a conexão autorizada em Ajustes.");}).setNegativeButton("Cancelar",null).show();
         }).show();
     }
     private void applyBrightness(){WindowManager.LayoutParams p=getWindow().getAttributes();p.screenBrightness=prefs.getFloat("brightness",-1);getWindow().setAttributes(p);}
     private void openApp(String pkg){
         Intent intent=getPackageManager().getLaunchIntentForPackage(pkg);
-        if(intent==null){Toast.makeText(this,"Instale o aplicativo oficial: "+(pkg.equals(SPOTIFY)?"Spotify":"Smart Líder"),Toast.LENGTH_LONG).show();return;}
+        if(intent==null){Toast.makeText(this,"Instale o aplicativo oficial: "+(pkg.equals(SPOTIFY)?"Spotify":"Smart Life"),Toast.LENGTH_LONG).show();return;}
         try{startActivity(intent);}catch(Exception e){Toast.makeText(this,"Não foi possível abrir o aplicativo.",Toast.LENGTH_SHORT).show();}
     }
 
@@ -183,6 +294,7 @@ public class MainActivity extends Activity {
         try{Uri u=Uri.parse(url);return "https".equalsIgnoreCase(u.getScheme())&&"www.auxsolcloud.com".equalsIgnoreCase(u.getHost());}catch(Exception e){return false;}
     }
     private void configurePortal(){
+        portal.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_DEFAULT);
         portal.getSettings().setJavaScriptEnabled(true);portal.getSettings().setDomStorageEnabled(true);
         portal.getSettings().setAllowFileAccess(false);portal.getSettings().setAllowContentAccess(false);
         portal.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);portal.getSettings().setSafeBrowsingEnabled(true);
@@ -196,7 +308,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this,"Link externo não aberto dentro da central.",Toast.LENGTH_SHORT).show();return true;
             }
             @Override public void onPageStarted(WebView w,String url,Bitmap favicon){portalError=false;}
-            @Override public void onPageFinished(WebView w,String url){if(portalUrl(url)&&!portalError){handler.postDelayed(()->readSolar(),1600);}}
+            @Override public void onPageFinished(WebView w,String url){if(portalUrl(url)&&!portalError){CookieManager.getInstance().flush();handler.postDelayed(()->readSolar(),1600);}}
             @Override public void onReceivedError(WebView w,WebResourceRequest req,WebResourceError err){if(req.isForMainFrame()){portalError=true;solarStatus.setText("Portal indisponível · dados podem estar antigos");solarStatus.setTextColor(YELLOW);}}
         });
     }
@@ -204,7 +316,7 @@ public class MainActivity extends Activity {
         portalVisible=true;portalPanel.bringToFront();portalPanel.setVisibility(View.VISIBLE);
         if(!portalStarted){portalStarted=true;prefs.edit().putBoolean("portalStarted",true).apply();portal.loadUrl(PORTAL);}
     }
-    private void showDashboard(){portalVisible=false;dash.bringToFront();dash.setVisibility(View.VISIBLE);}
+    private void showDashboard(){CookieManager.getInstance().flush();portalVisible=false;dash.bringToFront();dash.setVisibility(View.VISIBLE);}
     private void clearSolar(){power.setText("— kW");day.setText("— kWh");month.setText("Mês: —");total.setText("Total: —");capacity.setText("Inversor nominal: 3 kW");solarStatus.setText("Não conectado · abra o portal");solarStatus.setTextColor(YELLOW);}
     private void readSolar(){
         if(!portalStarted||portalError||solarJS.isEmpty())return;
@@ -262,15 +374,16 @@ public class MainActivity extends Activity {
             finally{if(connection!=null)connection.disconnect();handler.post(()->weatherBusy=false);}
         });
     }
-    private final Runnable timeLoop=new Runnable(){public void run(){if(!running)return;Date now=new Date();clock.setText(new SimpleDateFormat("HH:mm",new Locale("pt","BR")).format(now));date.setText(new SimpleDateFormat("EEEE, dd/MM/yyyy",new Locale("pt","BR")).format(now));updateSolarStatus();handler.postDelayed(this,1000);}};
+    private final Runnable timeLoop=new Runnable(){public void run(){if(!running)return;Date now=new Date();clock.setText(new SimpleDateFormat("HH:mm",new Locale("pt","BR")).format(now));date.setText(new SimpleDateFormat("EEEE, dd/MM/yyyy",new Locale("pt","BR")).format(now));updateSolarStatus();if(securitySnapshot!=null&&!freshSecurity()){securitySnapshot=null;renderSecurity("Estado expirado · comandos bloqueados");}handler.postDelayed(this,1000);}};
     private final Runnable mediaLoop=new Runnable(){public void run(){if(!running)return;findMedia();handler.postDelayed(this,2500);}};
     private final Runnable solarReadLoop=new Runnable(){public void run(){if(!running)return;readSolar();handler.postDelayed(this,15000);}};
-    private final Runnable solarRefreshLoop=new Runnable(){public void run(){if(!running)return;if(portalStarted&&hasSolar&&!portalVisible)portal.reload();handler.postDelayed(this,300000);}};
+    private final Runnable solarRefreshLoop=new Runnable(){public void run(){if(!running)return;if(portalStarted&&hasSolar&&!portalVisible&&!portalError&&portalUrl(portal.getUrl())&&!portal.getUrl().contains("#/login"))portal.reload();handler.postDelayed(this,300000);}};
+    private final Runnable securityLoop=new Runnable(){public void run(){if(!running)return;if(!securityBusy&&securityConfig!=null)securityRefresh();handler.postDelayed(this,15000);}};
     private final Runnable weatherLoop=new Runnable(){public void run(){if(!running)return;weatherRefresh();handler.postDelayed(this,900000);}};
-    @Override protected void onStart(){super.onStart();running=true;applyBrightness();handler.post(timeLoop);handler.post(mediaLoop);handler.post(solarReadLoop);handler.postDelayed(solarRefreshLoop,300000);handler.post(weatherLoop);
+    @Override protected void onStart(){super.onStart();running=true;applyBrightness();handler.post(timeLoop);handler.post(mediaLoop);handler.post(solarReadLoop);handler.postDelayed(solarRefreshLoop,300000);handler.post(weatherLoop);handler.post(securityLoop);
         if(!portalStarted&&prefs.getBoolean("portalStarted",false)){portalStarted=true;portal.loadUrl(PORTAL);}
     }
-    @Override protected void onStop(){running=false;handler.removeCallbacks(timeLoop);handler.removeCallbacks(mediaLoop);handler.removeCallbacks(solarReadLoop);handler.removeCallbacks(solarRefreshLoop);handler.removeCallbacks(weatherLoop);super.onStop();}
+    @Override protected void onStop(){running=false;handler.removeCallbacks(timeLoop);handler.removeCallbacks(mediaLoop);handler.removeCallbacks(solarReadLoop);handler.removeCallbacks(solarRefreshLoop);handler.removeCallbacks(weatherLoop);handler.removeCallbacks(securityLoop);CookieManager.getInstance().flush();super.onStop();}
     @Override public void onBackPressed(){if(portalVisible){readSolar();showDashboard();}else super.onBackPressed();}
-    @Override protected void onDestroy(){running=false;handler.removeCallbacksAndMessages(null);pool.shutdownNow();portal.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){running=false;handler.removeCallbacksAndMessages(null);pool.shutdownNow();securityPool.shutdownNow();portal.destroy();super.onDestroy();}
 }
