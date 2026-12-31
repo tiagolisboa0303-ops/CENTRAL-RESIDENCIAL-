@@ -4,7 +4,7 @@ Android 9+ (API 28), layout e cores da 0.1.0, com Hik-Connect em tela dividida. 
 ## Testes
 - Abra o Hik-Connect e a central em tela dividida.
 - AUXSOL: toque em Conectar, entre no portal oficial e selecione a usina. Cookies e armazenamento WebView são mantidos localmente; cookies são sincronizados ao sair do portal e ao suspender o aplicativo. Leitura a cada 15 segundos e recarga a cada 5 minutos somente quando há leitura válida, portal oculto e sem erro. A sessão depende do portal; seu login não é coletado.
-- Spotify: mantenha o app oficial e autorize acesso de mídia se desejar controles. Nenhuma permissão adicional foi acrescentada; a permissão de listener continua necessária para Spotify e pode causar alertas de proteção em APK de teste.
+- Spotify: mantenha o app oficial e autorize acesso de mídia se desejar controles. Não há novas permissões e ACCESS_NETWORK_STATE foi removida por não ser utilizada; a permissão de listener continua necessária para Spotify e pode causar alertas de proteção em APK de teste.
 - A versão anterior pode ser usada normalmente; a 0.2 não modifica o Central Fusion.
 
 ## Smart Life / Tuya

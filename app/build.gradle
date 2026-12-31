@@ -5,7 +5,7 @@ android {
     defaultConfig {
         applicationId 'br.com.centralresidencial.v020'
         minSdk 28
-        targetSdk 32
+        targetSdk 34
         versionCode 2
         versionName '0.2.0'
     }
